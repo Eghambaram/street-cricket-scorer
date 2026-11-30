@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 
 import {
   Users, Plus, Trash2, ChevronDown, ChevronUp, Edit2, Check, X,
-  Trophy, TrendingUp, TrendingDown, Filter, CalendarDays, Info, Medal,
+  Trophy, TrendingUp, TrendingDown, Filter, CalendarDays, Info, Medal, Crown,
 } from 'lucide-react';
 import { TopBar } from '@/components/layout/TopBar';
 import { Button } from '@/components/common/Button';
@@ -10,6 +10,7 @@ import { Modal } from '@/components/common/Modal';
 import { Spinner } from '@/components/common/Spinner';
 import { PlayerStatsModal } from '@/components/teams/PlayerStatsModal';
 import { AwardsView } from '@/components/teams/AwardsView';
+import { CaptainsView } from '@/components/teams/CaptainsView';
 import { useTeams } from '@/hooks/useTeams';
 import { useUIStore } from '@/store/uiStore';
 import { useSeasonStore } from '@/store/seasonStore';
@@ -328,7 +329,8 @@ function LeaderboardTab({
   onViewStats: (id: string, name: string) => void;
 }) {
   const [mode, setMode] = useState<'batting' | 'bowling'>('batting');
-  const [showAwards, setShowAwards] = useState(false);
+  // Batting / bowling rankings, the captains table, or the awards race (club-wide)
+  const [panel, setPanel] = useState<'rankings' | 'captains' | 'awards'>('rankings');
   const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [matchCount, setMatchCount] = useState(0);
@@ -469,7 +471,7 @@ function LeaderboardTab({
       )}
 
       {/* ── Team filter chips (only when multiple teams; awards are club-wide) ── */}
-      {teams.length > 1 && !showAwards && (
+      {teams.length > 1 && panel === 'rankings' && (
         <div className="flex gap-2 px-4 pb-2 overflow-x-auto no-scrollbar">
           <button
             onClick={() => setSelectedTeamId(null)}
@@ -495,39 +497,37 @@ function LeaderboardTab({
         </div>
       )}
 
-      {/* ── Batting / Bowling / Awards toggle ── */}
-      <div className="flex mx-4 mb-3 bg-pitch-light rounded-xl p-1">
-        <button
-          onClick={() => { setMode('batting'); setShowAwards(false); }}
-          className={cn(
-            'flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-sm font-bold transition-all',
-            !showAwards && mode === 'batting' ? 'bg-runs/90 text-pitch-dark' : 'text-muted',
-          )}
-        >
-          <TrendingUp size={15} /> Batting
-        </button>
-        <button
-          onClick={() => { setMode('bowling'); setShowAwards(false); }}
-          className={cn(
-            'flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-sm font-bold transition-all',
-            !showAwards && mode === 'bowling' ? 'bg-amber/90 text-pitch-dark' : 'text-muted',
-          )}
-        >
-          <TrendingDown size={15} /> Bowling
-        </button>
-        <button
-          onClick={() => setShowAwards(true)}
-          className={cn(
-            'flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-sm font-bold transition-all',
-            showAwards ? 'bg-gold text-pitch-dark' : 'text-muted',
-          )}
-        >
-          <Medal size={15} /> Awards
-        </button>
+      {/* ── Batting / Bowling / Captains / Awards toggle — icon over label fits 4 on a phone ── */}
+      <div className="flex mx-4 mb-3 bg-pitch-light rounded-xl p-1 gap-0.5">
+        {([
+          { key: 'batting', label: 'Batting', Icon: TrendingUp, on: 'bg-runs/90 text-pitch-dark' },
+          { key: 'bowling', label: 'Bowling', Icon: TrendingDown, on: 'bg-amber/90 text-pitch-dark' },
+          { key: 'captains', label: 'Captains', Icon: Crown, on: 'bg-safe/90 text-pitch-dark' },
+          { key: 'awards', label: 'Awards', Icon: Medal, on: 'bg-gold text-pitch-dark' },
+        ] as const).map(({ key, label, Icon, on }) => {
+          const active = key === 'batting' || key === 'bowling' ? panel === 'rankings' && mode === key : panel === key;
+          return (
+            <button
+              key={key}
+              onClick={() => {
+                if (key === 'batting' || key === 'bowling') { setMode(key); setPanel('rankings'); }
+                else setPanel(key);
+              }}
+              className={cn(
+                'flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-lg text-[11px] font-bold transition-all',
+                active ? on : 'text-muted',
+              )}
+            >
+              <Icon size={15} /> {label}
+            </button>
+          );
+        })}
       </div>
 
-      {showAwards ? (
+      {panel === 'awards' ? (
         <AwardsView season={season} teams={teams} />
+      ) : panel === 'captains' ? (
+        <CaptainsView season={season} teams={teams} />
       ) : loadingLb ? (
         <div className="flex justify-center py-12"><Spinner /></div>
       ) : !hasAnyData ? (

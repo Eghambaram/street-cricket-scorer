@@ -19,8 +19,8 @@ const match = (id: string, day: number, over: Partial<Match> = {}): Match => ({
   config: { overs: 5, ballsPerOver: 6, playersPerSide: 3, ballType: 'tennis', isSinglePlayerMode: false },
   rules: { lastManStands: false, oneTipOneHand: false, noLBW: false, noByes: false, retiredHurtAllowed: false, maxOversPerBowler: 0, powerPlayOvers: 0 },
   teams: [
-    { id: 'A', name: 'Team A', players: [{ id: 'bat', name: 'Batter', teamId: 'A' }, { id: 'guest', name: 'Guest', teamId: 'A' }] },
-    { id: 'B', name: 'Team B', players: [{ id: 'bowl', name: 'Bowler', teamId: 'B' }, { id: 'field', name: 'Fielder', teamId: 'B' }] },
+    { id: 'A', name: 'Team A', captainId: 'bat', players: [{ id: 'bat', name: 'Batter', teamId: 'A' }, { id: 'guest', name: 'Guest', teamId: 'A' }] },
+    { id: 'B', name: 'Team B', captainId: 'bowl', players: [{ id: 'bowl', name: 'Bowler', teamId: 'B' }, { id: 'field', name: 'Fielder', teamId: 'B' }] },
   ],
   result: { winnerId: 'A', margin: 1, marginType: 'runs', resultText: 'Team A won by 1 run' },
   ...over,
@@ -66,6 +66,24 @@ describe('computeAwardsData', () => {
     expect(field).toMatchObject({ catches: 1, runouts: 1, mvp: 20 });
   });
 
+  it('credits captains with wins, losses and batting-first wins', () => {
+    const bat = data.totals.find((t) => t.playerId === 'bat')!;
+    expect(bat).toMatchObject({ captainMatches: 2, captainWins: 2, captainLosses: 0, captainWinsBattingFirst: 2, captainWinPct: 100 });
+    const bowl = data.totals.find((t) => t.playerId === 'bowl')!;
+    expect(bowl).toMatchObject({ captainMatches: 2, captainWins: 0, captainLosses: 2, captainWinPct: 0 });
+    expect(data.totals.find((t) => t.playerId === 'field')!.captainMatches).toBe(0);
+
+    const captainAward = data.awards.find((a) => a.category.name === 'Most Successful Captain')!;
+    expect(captainAward.places).toEqual([{ position: 1, players: [{ id: 'bat', name: 'Batter' }], value: '2/2 won · 100%' }]);
+  });
+
+  it('counts a tie for both captains', () => {
+    const tied = match('m5', 3, { result: { winnerId: null, margin: 0, marginType: 'tie', resultText: 'Match Tied' } });
+    const out = computeAwardsData({ matches: [tied], innings: [innings('m5')], deliveries: [], roster, season });
+    expect(out.totals.find((t) => t.playerId === 'bat')).toMatchObject({ captainMatches: 1, captainTies: 1, captainWins: 0 });
+    expect(out.totals.find((t) => t.playerId === 'bowl')).toMatchObject({ captainMatches: 1, captainTies: 1 });
+  });
+
   it('filters to a single week', () => {
     const w2 = computeAwardsData({ matches: [m1, m2], innings: [innings('m1'), innings('m2')], deliveries: dels, roster, season, week: 2 });
     expect(w2.matchCount).toBe(1);
@@ -85,6 +103,7 @@ describe('podium', () => {
     playerId: id, playerName: id, matches: 1, innings: 1, runs, ballsFaced: 10, fours: 0, sixes: 0, highScore: runs,
     notOuts: 0, dismissals: 1, wickets: 0, maidens: 0, legalBallsBowled: 0, runsConceded: 0, bestWickets: 0, bestRuns: 0,
     catches: 0, runouts: 0, stumpings: 0, dotBalls: 0, ducks: 0, extrasConceded: 0, battingAvg: runs, strikeRate: runs * 10, economy: null, mvp: runs,
+    captainMatches: 0, captainWins: 0, captainLosses: 0, captainTies: 0, captainWinsBattingFirst: 0, captainWinsChasing: 0, captainWinPct: null,
   });
   const runMachine = AWARD_CATEGORIES[0].rule!;
 

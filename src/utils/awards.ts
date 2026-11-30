@@ -1,13 +1,13 @@
 /**
  * Season awards — per-match player lines, totals and the 20 award categories
- * (15 statistical with top 3, 5 special organizer picks), matching the club's
+ * (16 statistical with top 3, 5 special organizer picks), matching the club's
  * "Wacky Cricket Awards" tracker. Pure functions: callers pass in the data.
  *
  * Which matches count is the same rule as the leaderboard (`countsForStats`).
  * Only club roster players are included; guests never appear.
  */
 import type { Delivery } from '@/types/delivery.types';
-import type { Innings, Match } from '@/types/match.types';
+import type { Innings, Match, Team } from '@/types/match.types';
 import type { Season } from '@/types/season.types';
 import type {
   AwardCategory, AwardPlace, AwardResult, AwardsData, MatchLogRow, PlayerTotals, Qualification,
@@ -73,11 +73,14 @@ function countMaidens(bowlDels: Delivery[]): number {
 
 function playerLine(
   match: Match,
-  teamName: string,
+  team: Team,
   player: RosterPlayer,
   dels: Delivery[],
   week: number,
+  firstBattingTeamId: string | undefined,
 ): MatchLogRow {
+  const isCaptain = !!team.captainId && team.captainId === player.id;
+  const winnerId = match.result?.winnerId ?? null;
   const pid = player.id;
   const batDels = dels.filter((d) => d.batsmanId === pid);
   const faced = batDels.filter((d) => d.extras.wide === 0);
@@ -93,7 +96,7 @@ function playerLine(
     matchName: match.name,
     playerId: pid,
     playerName: player.name,
-    teamName,
+    teamName: team.name,
     result: match.result?.resultText ?? '',
     batted: batDels.length > 0 || dismissed,
     runs,
@@ -111,6 +114,8 @@ function playerLine(
     dotBalls: legal.filter((d) => d.runs === 0).length,
     duck: dismissed && runs === 0,
     extrasConceded: bowlDels.reduce((s, d) => s + d.extras.wide + d.extras.noBall, 0),
+    captainResult: !isCaptain ? null : winnerId === null ? 'tied' : winnerId === team.id ? 'won' : 'lost',
+    captainBattedFirst: isCaptain && firstBattingTeamId ? firstBattingTeamId === team.id : null,
   };
 }
 
@@ -123,6 +128,8 @@ function totalsFor(player: RosterPlayer, rows: MatchLogRow[]): PlayerTotals {
     notOuts: 0, dismissals: 0, wickets: 0, maidens: 0, legalBallsBowled: 0, runsConceded: 0,
     bestWickets: 0, bestRuns: 0, catches: 0, runouts: 0, stumpings: 0, dotBalls: 0, ducks: 0,
     extrasConceded: 0, battingAvg: null, strikeRate: null, economy: null, mvp: 0,
+    captainMatches: 0, captainWins: 0, captainLosses: 0, captainTies: 0,
+    captainWinsBattingFirst: 0, captainWinsChasing: 0, captainWinPct: null,
   };
   for (const r of rows) {
     if (r.batted) {
@@ -135,6 +142,16 @@ function totalsFor(player: RosterPlayer, rows: MatchLogRow[]): PlayerTotals {
     t.runsConceded += r.runsConceded; t.catches += r.catches; t.runouts += r.runouts;
     t.stumpings += r.stumpings; t.dotBalls += r.dotBalls; t.extrasConceded += r.extrasConceded;
     if (r.duck) t.ducks += 1;
+    if (r.captainResult) {
+      t.captainMatches += 1;
+      if (r.captainResult === 'won') {
+        t.captainWins += 1;
+        if (r.captainBattedFirst === true) t.captainWinsBattingFirst += 1;
+        if (r.captainBattedFirst === false) t.captainWinsChasing += 1;
+      }
+      if (r.captainResult === 'lost') t.captainLosses += 1;
+      if (r.captainResult === 'tied') t.captainTies += 1;
+    }
     if (r.wickets > t.bestWickets || (r.wickets === t.bestWickets && r.wickets > 0 && r.runsConceded < t.bestRuns)) {
       t.bestWickets = r.wickets;
       t.bestRuns = r.runsConceded;
@@ -144,6 +161,7 @@ function totalsFor(player: RosterPlayer, rows: MatchLogRow[]): PlayerTotals {
   t.strikeRate = t.ballsFaced > 0 ? (t.runs / t.ballsFaced) * 100 : null;
   t.economy = t.legalBallsBowled > 0 ? t.runsConceded / (t.legalBallsBowled / 6) : null;
   t.mvp = t.runs + 20 * t.wickets + 10 * (t.catches + t.runouts + t.stumpings);
+  t.captainWinPct = t.captainMatches > 0 ? (t.captainWins / t.captainMatches) * 100 : null;
   return t;
 }
 
@@ -212,11 +230,19 @@ export const AWARD_CATEGORIES: (AwardCategory & { rule?: StatRule })[] = [
   { no: 13, name: 'Safe Hands', basis: 'Most catches', kind: 'stat', group: 'Fielding & All-round', rule: most('catches') },
   { no: 14, name: 'Runout Specialist', basis: 'Most run outs', kind: 'stat', group: 'Fielding & All-round', rule: most('runouts') },
   { no: 15, name: 'Best All-Rounder', basis: `Highest MVP points: ${MVP_RULE}`, kind: 'stat', group: 'Fielding & All-round', rule: most('mvp') },
-  { no: 16, name: 'Most Sensible Player', basis: 'Organizer / peer nomination', kind: 'special', group: 'Special' },
-  { no: 17, name: 'Emerging Player', basis: 'Organizer selection; define eligibility before season', kind: 'special', group: 'Special' },
-  { no: 18, name: 'Entertainer of the Season', basis: 'Organizer / peer vote', kind: 'special', group: 'Special' },
-  { no: 19, name: 'Best Sportsmanship', basis: 'Organizer / peer nomination', kind: 'special', group: 'Special' },
-  { no: 20, name: 'Best Team Player', basis: 'Organizer / captain nomination', kind: 'special', group: 'Special' },
+  {
+    no: 16, name: 'Most Successful Captain', basis: 'Most wins as captain; tie-break by win %', kind: 'stat', group: 'Captaincy',
+    rule: {
+      eligible: (t) => t.captainWins > 0,
+      cmp: (a, b) => b.captainWins - a.captainWins || (b.captainWinPct ?? 0) - (a.captainWinPct ?? 0),
+      format: (t) => `${t.captainWins}/${t.captainMatches} won · ${Math.round(t.captainWinPct ?? 0)}%`,
+    },
+  },
+  { no: 17, name: 'Most Sensible Player', basis: 'Organizer / peer nomination', kind: 'special', group: 'Special' },
+  { no: 18, name: 'Emerging Player', basis: 'Organizer selection; define eligibility before season', kind: 'special', group: 'Special' },
+  { no: 19, name: 'Entertainer of the Season', basis: 'Organizer / peer vote', kind: 'special', group: 'Special' },
+  { no: 20, name: 'Best Sportsmanship', basis: 'Organizer / peer nomination', kind: 'special', group: 'Special' },
+  { no: 21, name: 'Best Team Player', basis: 'Organizer / captain nomination', kind: 'special', group: 'Special' },
 ];
 
 /** Top 3 with competition ranking: ties share a place (1, 2, 2 → next is 4th). */
@@ -234,6 +260,15 @@ export function podium(totals: PlayerTotals[], rule: StatRule, q: Qualification)
     else places.push({ position: rank as 1 | 2 | 3, players: [{ id: t.playerId, name: t.playerName }], value: rule.format(t) });
   });
   return places;
+}
+
+/** Everyone who captained in scope: most wins, then win %, then name. */
+export function sortedCaptains(data: Pick<AwardsData, 'totals'>): PlayerTotals[] {
+  return data.totals
+    .filter((t) => t.captainMatches > 0)
+    .sort((a, b) => b.captainWins - a.captainWins
+      || (b.captainWinPct ?? 0) - (a.captainWinPct ?? 0)
+      || a.playerName.localeCompare(b.playerName));
 }
 
 export function computeAwards(totals: PlayerTotals[], q: Qualification): AwardResult[] {
@@ -264,8 +299,10 @@ export function computeAwardsData({ matches, innings, deliveries, roster, season
 
   const rosterById = new Map(roster.map((p) => [p.id, p]));
   const inningsIdsByMatch = new Map<string, Set<string>>();
+  const firstBattingByMatch = new Map<string, string>();
   for (const inn of innings) {
     inningsIdsByMatch.set(inn.matchId, (inningsIdsByMatch.get(inn.matchId) ?? new Set()).add(inn.id));
+    if (inn.inningsNumber === 1) firstBattingByMatch.set(inn.matchId, inn.battingTeamId);
   }
   const delsByInnings = new Map<string, Delivery[]>();
   for (const d of deliveries) delsByInnings.set(d.inningsId, [...(delsByInnings.get(d.inningsId) ?? []), d]);
@@ -278,7 +315,7 @@ export function computeAwardsData({ matches, innings, deliveries, roster, season
     for (const team of match.teams) {
       for (const p of team.players) {
         const player = rosterById.get(p.id);
-        if (player) rows.push(playerLine(match, team.name, player, dels, matchWeek));
+        if (player) rows.push(playerLine(match, team, player, dels, matchWeek, firstBattingByMatch.get(match.id)));
       }
     }
   }

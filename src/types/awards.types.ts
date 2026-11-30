@@ -24,6 +24,9 @@ export interface MatchLogRow {
   dotBalls: number;           // legal balls bowled with no runs off the bat
   duck: boolean;              // out for 0
   extrasConceded: number;     // wides + no-balls bowled
+  /** Set only when this player captained their team in the match. */
+  captainResult: 'won' | 'lost' | 'tied' | null;
+  captainBattedFirst: boolean | null;
 }
 
 /** Season (or week) totals for one player — a row of the "Leaderboard" sheet. */
@@ -55,6 +58,14 @@ export interface PlayerTotals {
   strikeRate: number | null;
   economy: number | null;
   mvp: number;                // runs + 20×wkts + 10×(catches + run outs + stumpings)
+  // Captaincy
+  captainMatches: number;
+  captainWins: number;
+  captainLosses: number;
+  captainTies: number;
+  captainWinsBattingFirst: number;
+  captainWinsChasing: number;
+  captainWinPct: number | null; // wins ÷ matches captained × 100
 }
 
 export type AwardKind = 'stat' | 'special';
@@ -64,7 +75,7 @@ export interface AwardCategory {
   name: string;
   basis: string;
   kind: AwardKind;
-  group: 'Batting' | 'Bowling' | 'Fielding & All-round' | 'Special';
+  group: 'Batting' | 'Bowling' | 'Fielding & All-round' | 'Captaincy' | 'Special';
 }
 
 export interface AwardPlace {

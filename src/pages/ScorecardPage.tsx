@@ -1,6 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { UserPlus, Trophy, Share2 } from 'lucide-react';
+import { UserPlus, Trophy, Share2, Undo2 } from 'lucide-react';
+import { useScoring } from '@/hooks/useScoring';
+import { useMatch } from '@/hooks/useMatch';
 import { TopBar } from '@/components/layout/TopBar';
 import { BattingCard } from '@/components/scorecard/BattingCard';
 import { BowlingCard } from '@/components/scorecard/BowlingCard';
@@ -44,6 +46,10 @@ export default function ScorecardPage() {
   const [editName, setEditName] = useState('');
   const [addingToTeamId, setAddingToTeamId] = useState<string | null>(null);
   const [newPlayerName, setNewPlayerName] = useState('');
+  const [showCorrect, setShowCorrect] = useState(false);
+  const [reopening, setReopening] = useState(false);
+  const { reopenMatch } = useScoring();
+  const { loadMatches } = useMatch();
 
   const recomputeStats = useCallback((m: Match, inningsList: Innings[]) => {
     const allPlayers = [...m.teams[0].players, ...m.teams[1].players];
@@ -129,8 +135,25 @@ export default function ScorecardPage() {
     setNewPlayerName('');
   };
 
+  // Wrong final ball noticed after leaving the Summary screen: same reopen as there
+  const handleCorrectResult = async () => {
+    if (!match || reopening) return;
+    setReopening(true);
+    const result = await reopenMatch(match);
+    setReopening(false);
+    setShowCorrect(false);
+    if (!result) return;
+    await loadMatches();
+    navigate(`/match/${match.id}/scoring`, { replace: true });
+  };
+
   if (loading) return <div className="min-h-screen bg-pitch flex items-center justify-center"><Spinner /></div>;
   if (!match) return null;
+
+  // Mirrors reopenCompletedMatch: only a 2nd-innings ball that ended the match is removed
+  const inn2 = allInnings.find((x) => x.innings.inningsNumber === 2)?.innings;
+  const lastBallEndedMatch = inn2?.status === 'completed'
+    && inn2.completedReason !== 'declared' && inn2.completedReason !== 'abandoned';
 
   const current = allInnings[activeInnings];
   const currentBattingTeam = match.teams.find((t) => t.id === current?.innings.battingTeamId);
@@ -192,6 +215,33 @@ export default function ScorecardPage() {
           )}
         </div>
       )}
+      {isCompleted && (
+        <button
+          onClick={() => setShowCorrect(true)}
+          className="mx-4 mt-2 self-end flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-gold min-h-[36px] px-2"
+        >
+          <Undo2 size={13} /> Wrong result? Correct it
+        </button>
+      )}
+
+      <Modal isOpen={showCorrect} onClose={() => !reopening && setShowCorrect(false)} title="Correct this result?">
+        <p className="text-muted text-sm text-center leading-relaxed mb-2">
+          {lastBallEndedMatch
+            ? 'This removes the ball that ended the match and takes you back to scoring. Re-enter the correct ball and confirm the result again.'
+            : 'This reopens the match and takes you back to scoring.'}
+        </p>
+        {match.seasonId && (
+          <p className="text-amber text-xs text-center mb-4">
+            This match counts for season stats — the leaderboard and awards update when you finish again.
+          </p>
+        )}
+        <div className="flex gap-3">
+          <Button variant="secondary" fullWidth disabled={reopening} onClick={() => setShowCorrect(false)}>Cancel</Button>
+          <Button variant="gold" fullWidth disabled={reopening} onClick={handleCorrectResult}>
+            {lastBallEndedMatch ? 'Undo last ball' : 'Reopen match'}
+          </Button>
+        </div>
+      </Modal>
 
       {/* Innings selector */}
       {allInnings.length > 1 && (
