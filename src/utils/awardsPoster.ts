@@ -27,7 +27,7 @@ const GOLD = '#FFB800';
 const TEXT = '#E8F0E2';
 const MUTED = '#8FA883';
 const MEDALS = ['🥇', '🥈', '🥉'];
-const GROUPS = ['Batting', 'Bowling', 'Fielding & All-round'] as const;
+const GROUPS = ['Batting', 'Bowling', 'Fielding & All-round', 'Captaincy'] as const;
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {

@@ -1,6 +1,6 @@
 import type { Delivery, InningsStats, FallOfWicket, OverSummary } from '@/types/delivery.types';
 import type { BatsmanScore, BowlerScore } from '@/types/player.types';
-import type { Match, Team } from '@/types/match.types';
+import type { Innings, Match, MatchResult, Team } from '@/types/match.types';
 import { v4 as uuid } from 'uuid';
 
 export function isLegalDelivery(d: Delivery): boolean {
@@ -314,6 +314,36 @@ export function buildResultText(
   if (marginType === 'tie') return 'Match Tied';
   if (marginType === 'runs') return `${winnerName} won by ${margin} run${margin !== 1 ? 's' : ''}`;
   return `${winnerName} won by ${margin} wicket${margin !== 1 ? 's' : ''}`;
+}
+
+/** Result of a match once the 2nd innings ends (used to preview and to save it). */
+export function computeMatchResult(match: Match, inn2: Innings, inn1Runs: number, inn2Stats: InningsStats): MatchResult {
+  const chasingName = match.teams.find((t) => t.id === inn2.battingTeamId)?.name ?? '';
+  const defendingName = match.teams.find((t) => t.id === inn2.bowlingTeamId)?.name ?? '';
+  if (inn2Stats.totalRuns > inn1Runs) {
+    const margin = getTeamSize(match, inn2.battingTeamId) - inn2Stats.wickets;
+    return { winnerId: inn2.battingTeamId, margin, marginType: 'wickets', resultText: buildResultText(chasingName, margin, 'wickets') };
+  }
+  if (inn2Stats.totalRuns < inn1Runs) {
+    const margin = inn1Runs - inn2Stats.totalRuns;
+    return { winnerId: inn2.bowlingTeamId, margin, marginType: 'runs', resultText: buildResultText(defendingName, margin, 'runs') };
+  }
+  return { winnerId: null, margin: 0, marginType: 'tie', resultText: 'Match Tied' };
+}
+
+/** Short description of one ball, e.g. "6 runs by Arun", "Wide + 2", "Arun out (caught)". */
+export function describeDelivery(d: Delivery, nameOf: (id: string) => string): string {
+  const batter = nameOf(d.batsmanId);
+  if (d.wicket) {
+    const outName = nameOf(d.wicket.runOutBatsmanId ?? d.batsmanId);
+    const runs = d.totalRuns > 0 ? ` · ${d.totalRuns} run${d.totalRuns !== 1 ? 's' : ''}` : '';
+    return `${outName} out (${d.wicket.type.replace(/_/g, ' ')})${runs}`;
+  }
+  if (d.extras.wide > 0) return d.extras.wide > 1 ? `Wide + ${d.extras.wide - 1}` : 'Wide';
+  const noBall = d.extras.noBall > 0 ? 'No ball · ' : '';
+  if (d.extras.bye > 0) return `${noBall}${d.extras.bye} bye${d.extras.bye !== 1 ? 's' : ''}`;
+  if (d.extras.legBye > 0) return `${noBall}${d.extras.legBye} leg bye${d.extras.legBye !== 1 ? 's' : ''}`;
+  return `${noBall}${d.runs === 0 ? 'Dot ball' : `${d.runs} run${d.runs !== 1 ? 's' : ''}`} by ${batter}`;
 }
 
 /** How many overs a bowler has bowled (as a display string like "3.4"). */

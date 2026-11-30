@@ -7,7 +7,7 @@
 import type { Workbook, Worksheet, Cell } from 'exceljs';
 import type { AwardResult, AwardsData } from '@/types/awards.types';
 import type { Season } from '@/types/season.types';
-import { MVP_RULE } from '@/utils/awards';
+import { MVP_RULE, sortedCaptains } from '@/utils/awards';
 import { formatSeasonRange } from '@/utils/season';
 
 const NAVY = 'FF17365D';
@@ -95,7 +95,8 @@ function startHere(wb: Workbook, { title, scopeLabel, season, data }: AwardsWork
     ['Ties', 'Tied players share the place (e.g. two 2nd places, then no 3rd).'],
     ['MVP points', MVP_RULE],
     ['Fielding', 'Catches, run outs and stumpings count only when the scorer picked the fielder for the wicket.'],
-    ['Award format', '15 statistical categories with top 3 (45 recognitions) + 5 special categories with one winner each = 50 recognitions.'],
+    ['Award format', '16 statistical categories with top 3 (48 recognitions) + 5 special categories with one winner each = 53 recognitions.'],
+    ['Captains', 'A captain is credited with a win, loss or tie only in matches where a captain was picked at setup (or by the Squad generator).'],
   ];
   lines.forEach(([k, v], i) => {
     const r = i + 3;
@@ -128,14 +129,14 @@ function playersSheet(wb: Workbook, data: AwardsData): number {
 /** Returns the last row that Leaderboard formulas should cover. */
 function matchLog(wb: Workbook, data: AwardsData, playerCount: number): number {
   const ws = wb.addWorksheet('Match Log');
-  widths(ws, [8, 13, 26, 22, 8, 10, 8, 8, 12, 9, 12, 9, 12, 9, 9, 11, 10, 8, 12, 36]);
-  titleRow(ws, 'T', 'MATCH-BY-MATCH DATA | ONE ROW PER PLAYER PER MATCH');
+  widths(ws, [8, 13, 26, 22, 8, 10, 8, 8, 12, 9, 12, 9, 12, 9, 9, 11, 10, 8, 12, 36, 13]);
+  titleRow(ws, 'U', 'MATCH-BY-MATCH DATA | ONE ROW PER PLAYER PER MATCH');
   ws.mergeCells('K2:T2');
   note(ws.getCell('K2'), '*Overs Bowled are true decimals: 4 overs 2 balls = 4.33. Not Out? is blank when the player did not bat.');
   headerRow(ws, 3, [
     'Week', 'Match Date', 'Match ID', 'Player Name', 'Runs', 'Balls Faced', 'Fours', 'Sixes', 'Not Out? (Y/N)',
     'Wickets', 'Overs Bowled*', 'Maidens', 'Runs Conceded', 'Catches', 'Runouts', 'Stumpings', 'Dot Balls', 'Ducks',
-    'Extras Conceded', 'Notes',
+    'Extras Conceded', 'Notes', 'Captain (W/L/T)',
   ]);
   const rows = [...data.rows].sort((a, b) => a.date - b.date || a.teamName.localeCompare(b.teamName) || a.playerName.localeCompare(b.playerName));
   rows.forEach((r) => {
@@ -145,12 +146,13 @@ function matchLog(wb: Workbook, data: AwardsData, playerCount: number): number {
       r.legalBallsBowled ? Math.round((r.legalBallsBowled / 6) * 100) / 100 : 0,
       r.maidens, r.runsConceded, r.catches, r.runouts, r.stumpings, r.dotBalls, r.duck ? 1 : 0, r.extrasConceded,
       [r.teamName, r.result, r.batted ? '' : 'DNB'].filter(Boolean).join(' · '),
+      r.captainResult ? { won: 'W', lost: 'L', tied: 'T' }[r.captainResult] : '',
     ]);
     row.getCell(2).numFmt = 'dd mmm yyyy';
     row.getCell(11).numFmt = '0.00';
   });
   const last = 3 + rows.length;
-  bodyStyle(ws, 4, last, 20);
+  bodyStyle(ws, 4, last, 21);
   // Room for organizers to add rows; formulas cover it too
   const formulaLast = Math.max(last + 200, 603);
   for (let r = 4; r <= formulaLast; r++) {
@@ -158,7 +160,7 @@ function matchLog(wb: Workbook, data: AwardsData, playerCount: number): number {
     ws.getCell(`I${r}`).dataValidation = { type: 'list', allowBlank: true, formulae: ['"Y,N"'] };
   }
   ws.views = [{ state: 'frozen', ySplit: 3, xSplit: 4 }];
-  if (rows.length) ws.autoFilter = `A3:T${last}`;
+  if (rows.length) ws.autoFilter = `A3:U${last}`;
   return formulaLast;
 }
 
@@ -250,6 +252,24 @@ function awardsSheet(wb: Workbook, { data, scopeLabel }: AwardsWorkbookInput) {
   ws.views = [{ state: 'frozen', ySplit: 3 }];
 }
 
+function captainsSheet(wb: Workbook, data: AwardsData) {
+  const ws = wb.addWorksheet('Captains');
+  widths(ws, [8, 24, 10, 8, 8, 8, 10, 16, 14]);
+  titleRow(ws, 'I', 'CAPTAINS | MOST WINS FIRST, THEN WIN %');
+  headerRow(ws, 3, ['Rank', 'Captain', 'Matches', 'Won', 'Lost', 'Tied', 'Win %', 'Wins batting first', 'Wins chasing']);
+  const captains = sortedCaptains(data);
+  captains.forEach((t, i) => {
+    ws.addRow([
+      i + 1, t.playerName, t.captainMatches, t.captainWins, t.captainLosses, t.captainTies,
+      Math.round(t.captainWinPct ?? 0) / 100, t.captainWinsBattingFirst, t.captainWinsChasing,
+    ]);
+    ws.getCell(`G${i + 4}`).numFmt = '0%';
+  });
+  if (captains.length === 0) note(ws.getCell('A4'), 'No matches with a captain picked yet.');
+  bodyStyle(ws, 4, 3 + captains.length, 9);
+  ws.views = [{ state: 'frozen', ySplit: 3 }];
+}
+
 function weekByWeek(wb: Workbook, weeks: WeekAwards[]) {
   if (weeks.length === 0) return;
   const ws = wb.addWorksheet('Week by Week');
@@ -281,6 +301,7 @@ export async function buildAwardsWorkbook(input: AwardsWorkbookInput): Promise<B
   const logLast = matchLog(wb, input.data, playerCount);
   leaderboard(wb, input.data, logLast);
   awardsSheet(wb, input);
+  captainsSheet(wb, input.data);
   weekByWeek(wb, input.weekByWeek ?? []);
 
   const buffer = await wb.xlsx.writeBuffer();

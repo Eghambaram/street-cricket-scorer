@@ -31,8 +31,11 @@ import { getMatch } from '@/db/repos/matchRepo';
 import { getMatchInnings, saveInnings } from '@/db/repos/inningsRepo';
 import { getInningsDeliveries } from '@/db/repos/playerRepo';
 import type { Innings, Match } from '@/types/match.types';
-import type { DeliveryExtras, Wicket } from '@/types/delivery.types';
-import { computeInningsStats, buildResultText, getMaxWickets, getTeamSize, addPlayersToTeam } from '@/utils/cricket';
+import type { DeliveryExtras, InningsStats, Wicket } from '@/types/delivery.types';
+import {
+  computeInningsStats, computeMatchResult, describeDelivery, getMaxWickets, getTeamSize, addPlayersToTeam,
+} from '@/utils/cricket';
+import { ConfirmResultModal } from '@/components/scoring/ConfirmResultModal';
 import { formatScore } from '@/utils/format';
 import { canContinueWithLoneBatter, getRemainingBatsmenCount } from '@/utils/inningsFlow';
 import { v4 as uuid } from 'uuid';
@@ -71,6 +74,9 @@ export default function ScoringPage() {
   // Late-joining players staged in Innings Settings, keyed by team id; applied on Save.
   const [settingsNewPlayers, setSettingsNewPlayers] = useState<Record<string, string[]>>({});
   const [settingsPlayerDrafts, setSettingsPlayerDrafts] = useState<Record<string, string>>({});
+  // A ball ended the match; the result waits for the scorer's confirmation
+  const [pendingResult, setPendingResult] = useState<{ reason: 'target_achieved' | 'all_out' | 'overs_complete'; stats: InningsStats } | null>(null);
+  const [resolvingResult, setResolvingResult] = useState(false);
   const [pendingInningsBreak, setPendingInningsBreak] = useState<{ match: Match; completedInnings: Innings } | null>(null);
   const { isDark, toggle: toggleTheme } = useTheme();
 
@@ -116,9 +122,9 @@ export default function ScoringPage() {
       if (!m) { navigate('/'); return; }
       const allInnings = await getMatchInnings(matchId);
       const activeInnings = allInnings.find((i) => i.status === 'active');
+      const inn1 = allInnings.find((i) => i.inningsNumber === 1);
+      const inn2 = allInnings.find((i) => i.inningsNumber === 2);
       if (!activeInnings) {
-        const inn1 = allInnings.find((i) => i.inningsNumber === 1);
-        const inn2 = allInnings.find((i) => i.inningsNumber === 2);
         if (m.status !== 'completed' && inn1?.status === 'completed' && !inn2) {
           const d = await getInningsDeliveries(inn1.id);
           setInn1Stats(computeInningsStats(d));
@@ -127,18 +133,33 @@ export default function ScoringPage() {
           setLoading(false);
           return;
         }
-        navigate(`/match/${matchId}/summary`);
-        return;
-      }
-      // If 2nd innings, load inn1Stats
-      if (activeInnings.inningsNumber === 2) {
-        const inn1 = allInnings.find((i) => i.inningsNumber === 1);
-        if (inn1) {
-          const d = await getInningsDeliveries(inn1.id);
-          setInn1Stats(computeInningsStats(d));
+        // 2nd innings ended by a ball but the result was never confirmed (app
+        // closed on the sheet): reopen it so the scorer can confirm or undo.
+        const unconfirmed = m.status !== 'completed' && inn2?.status === 'completed'
+          && inn2.completedReason !== 'declared' && inn2.completedReason !== 'abandoned';
+        if (!unconfirmed || !inn1 || !inn2) {
+          navigate(`/match/${matchId}/summary`);
+          return;
         }
       }
-      await loadInnings(m, activeInnings);
+      const current = activeInnings ?? inn2!;
+      let inn1Total = 0;
+      if (current.inningsNumber === 2 && inn1) {
+        const s1 = computeInningsStats(await getInningsDeliveries(inn1.id));
+        inn1Total = s1.totalRuns;
+        setInn1Stats(s1);
+      }
+      await loadInnings(m, current);
+      // Re-show the confirm sheet for an unconfirmed match-ending ball
+      if (current.inningsNumber === 2) {
+        const s2 = computeInningsStats(await getInningsDeliveries(current.id));
+        const ended = current.status === 'completed' || s2.totalRuns > inn1Total;
+        if (ended) {
+          const reason = s2.totalRuns > inn1Total ? 'target_achieved'
+            : s2.wickets >= getMaxWickets(m, current.battingTeamId) ? 'all_out' : 'overs_complete';
+          setPendingResult({ reason, stats: s2 });
+        }
+      }
       setLoading(false);
     })();
     return () => clear();
@@ -248,22 +269,22 @@ export default function ScoringPage() {
   const handlePostDelivery = async (result: Awaited<ReturnType<typeof score>>) => {
     if (!match || !innings) return;
 
-    // Bug 3 fix: target reached mid-over in 2nd innings — end the match immediately
-    // before checking isInningsOver (which only fires at all-out or last ball).
+    // Bug 3 fix: target reached mid-over in 2nd innings — the match is over even
+    // though isInningsOver (all-out / last ball) has not fired. Ask before closing.
     if (innings.inningsNumber === 2 && inn1Stats && result.newStats.totalRuns > inn1Stats.totalRuns) {
-      await finaliseInnings('target_achieved');
-      await completeMatch(result.newStats);
+      setPendingResult({ reason: 'target_achieved', stats: result.newStats });
       return;
     }
 
     if (result.isInningsOver) {
-      await finaliseInnings(result.newStats.wickets >= getMaxWickets(match, innings.battingTeamId) ? 'all_out' : 'overs_complete');
-
+      const reason = result.newStats.wickets >= getMaxWickets(match, innings.battingTeamId) ? 'all_out' : 'overs_complete';
       if (innings.inningsNumber === 1) {
+        await finaliseInnings(reason);
         setInn1Stats(result.newStats);
         setShowInningsBreak(true);
       } else {
-        await completeMatch(result.newStats);
+        // Match-ending ball: confirm the result before it is saved
+        setPendingResult({ reason, stats: result.newStats });
       }
       return;
     }
@@ -402,39 +423,34 @@ export default function ScoringPage() {
 
   const completeMatch = async (inn2Stats: typeof stats) => {
     if (!match || !inn1Stats || !inn2Stats) return;
-    const inn2Runs = inn2Stats.totalRuns;
-    const inn1Runs = inn1Stats.totalRuns;
     const allInnings = await getMatchInnings(match.id);
     const inn2 = allInnings.find((i) => i.inningsNumber === 2);
-    const chasingTeamName = match.teams.find((t) => t.id === inn2?.battingTeamId)?.name ?? '';
-    const defendingTeamName = match.teams.find((t) => t.id === inn2?.bowlingTeamId)?.name ?? '';
-
-    let winnerId: string | null = null;
-    let margin = 0;
-    let marginType: 'runs' | 'wickets' | 'tie' = 'tie';
-    let resultText = '';
-
-    if (inn2Runs > inn1Runs) {
-      winnerId = inn2?.battingTeamId ?? null;
-      margin = (inn2 ? getTeamSize(match, inn2.battingTeamId) : match.config.playersPerSide) - inn2Stats.wickets;
-      marginType = 'wickets';
-      resultText = buildResultText(chasingTeamName, margin, 'wickets');
-    } else if (inn2Runs < inn1Runs) {
-      winnerId = inn2?.bowlingTeamId ?? null;
-      margin = inn1Runs - inn2Runs;
-      marginType = 'runs';
-      resultText = buildResultText(defendingTeamName, margin, 'runs');
-    } else {
-      resultText = 'Match Tied';
-    }
-
+    if (!inn2) return;
     const updatedMatch: Match = {
       ...match,
       status: 'completed',
-      result: { winnerId, margin, marginType, resultText },
+      result: computeMatchResult(match, inn2, inn1Stats.totalRuns, inn2Stats),
     };
     await upsertMatch(updatedMatch);
     navigate(`/match/${match.id}/summary`);
+  };
+
+  // ── Confirm-result sheet (match-ending ball) ──
+  const handleConfirmResult = async () => {
+    if (!pendingResult) return;
+    setResolvingResult(true);
+    await finaliseInnings(pendingResult.reason);
+    await completeMatch(pendingResult.stats);
+    setResolvingResult(false);
+    setPendingResult(null);
+  };
+
+  const handleUndoResult = async () => {
+    setResolvingResult(true);
+    setPendingResult(null);
+    setChangeBatsmanPosition(null); // a wicket on the undone ball no longer needs a new batter
+    await handleUndo();
+    setResolvingResult(false);
   };
 
   if (loading) {
@@ -643,7 +659,7 @@ export default function ScoringPage() {
       )}
 
       <NewOverModal
-        isOpen={showNewOver}
+        isOpen={showNewOver && !pendingResult}
         match={match}
         innings={innings}
         stats={stats}
@@ -774,7 +790,7 @@ export default function ScoringPage() {
         </div>
       </Modal>
 
-      {changeBatsmanPosition !== null && (
+      {changeBatsmanPosition !== null && !pendingResult && (
         <ChangeBatsmanModal
           isOpen
           position={changeBatsmanPosition}
@@ -815,6 +831,24 @@ export default function ScoringPage() {
 
       {/* Full-screen event flash — sits above everything, pointer-events none */}
       <EventFlash />
+
+      {pendingResult && inn1Stats && (() => {
+        const players = match.teams.flatMap((t) => t.players);
+        const nameOf = (id: string) => players.find((p) => p.id === id)?.name ?? 'Batter';
+        const s = pendingResult.stats;
+        const target = inn1Stats.totalRuns;
+        return (
+          <ConfirmResultModal
+            isOpen
+            resultText={computeMatchResult(match, innings, target, s).resultText}
+            lastBall={lastDelivery ? describeDelivery(lastDelivery, nameOf) : '—'}
+            scoreLine={`${formatScore(s.totalRuns, s.wickets)} chasing ${target}`}
+            busy={resolvingResult}
+            onUndo={handleUndoResult}
+            onConfirm={handleConfirmResult}
+          />
+        );
+      })()}
     </div>
   );
 }

@@ -2,19 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { Download, FileSpreadsheet, FileText, Image, Share2, Info, Sparkles } from 'lucide-react';
 import { Spinner } from '@/components/common/Spinner';
 import { Modal } from '@/components/common/Modal';
-import { getAllMatches } from '@/db/repos/matchRepo';
-import { getAllInnings } from '@/db/repos/inningsRepo';
-import { getAllDeliveries } from '@/db/repos/playerRepo';
+import { useStatsSource } from '@/hooks/useStatsSource';
 import { useUIStore } from '@/store/uiStore';
 import { cn } from '@/utils/cn';
 import {
   MVP_RULE, SEASON_QUALIFICATION, WEEK_QUALIFICATION,
   buildAwardsShareText, computeAwardsData, scopeStartFor, weekOf, weekRange,
 } from '@/utils/awards';
-import type { RosterPlayer } from '@/utils/awards';
 import type { AwardResult } from '@/types/awards.types';
-import type { Delivery } from '@/types/delivery.types';
-import type { Innings, Match } from '@/types/match.types';
 import type { SavedTeam } from '@/types/player.types';
 import type { Season } from '@/types/season.types';
 
@@ -31,7 +26,7 @@ const EXPORT_FORMATS: Record<ExportFormat, { label: string; ext: string; desc: s
   pdf: { label: 'PDF', ext: 'pdf', desc: 'Same poster as a document — print or pin up', Icon: FileText, tint: 'bg-wicket/15 text-wicket' },
   excel: { label: 'Excel', ext: 'xlsx', desc: 'Full stats workbook — match log, leaderboard, awards', Icon: FileSpreadsheet, tint: 'bg-safe/15 text-safe' },
 };
-const GROUPS = ['Batting', 'Bowling', 'Fielding & All-round'] as const;
+const GROUPS = ['Batting', 'Bowling', 'Fielding & All-round', 'Captaincy'] as const;
 
 /**
  * Share the file (phone share sheet) or download it. Building the workbook takes
@@ -63,29 +58,16 @@ async function deliverFile(blob: Blob, fileName: string, title: string): Promise
 const shortDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-/** Weekly / season awards: live podiums for the 15 stat awards plus Excel and WhatsApp export. */
+/** Weekly / season awards: live podiums for the 16 stat awards plus Excel, PDF, PNG and WhatsApp export. */
 export function AwardsView({ season, teams }: Props) {
   const { addToast } = useUIStore();
-  const [raw, setRaw] = useState<{ matches: Match[]; innings: Innings[]; deliveries: Delivery[] } | null>(null);
+  const { raw, roster } = useStatsSource(teams);
   const [week, setWeek] = useState<number | null>(null);
   const [exporting, setExporting] = useState<ExportFormat | null>(null);
   const [showExport, setShowExport] = useState(false);
   const [showRules, setShowRules] = useState(false);
 
-  useEffect(() => {
-    let alive = true;
-    Promise.all([getAllMatches(), getAllInnings(), getAllDeliveries()]).then(([matches, innings, deliveries]) => {
-      if (alive) setRaw({ matches, innings, deliveries });
-    });
-    return () => { alive = false; };
-  }, []);
-
   useEffect(() => { setWeek(null); }, [season?.id]);
-
-  // One entry per club player (the same person can be saved in several squads)
-  const roster: RosterPlayer[] = useMemo(() => [
-    ...new Map(teams.flatMap((t) => t.players.map((p) => [p.id, { id: p.id, name: p.name }] as const))).values(),
-  ], [teams]);
 
   const data = useMemo(
     () => (raw ? computeAwardsData({ ...raw, roster, season, week: week ?? undefined }) : null),
@@ -164,7 +146,7 @@ export function AwardsView({ season, teams }: Props) {
             <p className="text-[10px] font-black uppercase tracking-[2px] text-gold/80">{title} Awards</p>
             <p className="text-white font-black text-lg leading-tight mt-0.5">{scopeLabel}</p>
             <p className="text-muted text-xs mt-1">
-              {data.matchCount} match{data.matchCount !== 1 ? 'es' : ''} · {playersInScope} players · 15 stat awards + 5 special
+              {data.matchCount} match{data.matchCount !== 1 ? 'es' : ''} · {playersInScope} players · 16 stat awards + 5 special
             </p>
           </div>
           <button
@@ -267,6 +249,7 @@ export function AwardsView({ season, teams }: Props) {
           <li><span className="text-white font-semibold">Ties share the place</span> — two 2nd places means no 3rd.</li>
           <li><span className="text-white font-semibold">All-Rounder (MVP)</span> = {MVP_RULE}.</li>
           <li><span className="text-white font-semibold">Fielding</span> awards count wickets where the scorer picked the fielder.</li>
+          <li><span className="text-white font-semibold">Captain</span> — most wins as captain, then win %. Only matches where a captain was picked count.</li>
           <li><span className="text-white font-semibold">Excel export</span> follows the club tracker: Match Log, Leaderboard (live formulas), Awards and Week by Week. Verify before publishing.</li>
         </ul>
       </Modal>
