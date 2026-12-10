@@ -97,7 +97,7 @@ export function AwardsView({ season, teams }: Props) {
   };
 
   const buildFile = async (format: ExportFormat): Promise<Blob> => {
-    const poster = { title: `${title} Awards`, scopeLabel, matchCount: data.matchCount, awards: data.awards, qualification: data.qualification };
+    const poster = { title: `${title} Awards`, scopeLabel, matchCount: data.matchCount, awards: data.awards, qualification: data.qualification, totals: data.totals };
     if (format === 'png') return (await import('@/utils/awardsPoster')).awardsPosterPng(poster);
     if (format === 'pdf') return (await import('@/utils/awardsPoster')).awardsPosterPdf(poster);
     const { buildAwardsWorkbook } = await import('@/utils/awardsWorkbook');

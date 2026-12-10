@@ -114,6 +114,9 @@ function playerLine(
     dotBalls: legal.filter((d) => d.runs === 0).length,
     duck: dismissed && runs === 0,
     extrasConceded: bowlDels.reduce((s, d) => s + d.extras.wide + d.extras.noBall, 0),
+    bowled: bowlDels.length > 0,
+    wides: bowlDels.filter((d) => d.extras.wide > 0).length,
+    noBalls: bowlDels.filter((d) => d.extras.noBall > 0).length,
     captainResult: !isCaptain ? null : winnerId === null ? 'tied' : winnerId === team.id ? 'won' : 'lost',
     captainBattedFirst: isCaptain && firstBattingTeamId ? firstBattingTeamId === team.id : null,
   };
@@ -127,7 +130,8 @@ function totalsFor(player: RosterPlayer, rows: MatchLogRow[]): PlayerTotals {
     matches: rows.length, innings: 0, runs: 0, ballsFaced: 0, fours: 0, sixes: 0, highScore: 0,
     notOuts: 0, dismissals: 0, wickets: 0, maidens: 0, legalBallsBowled: 0, runsConceded: 0,
     bestWickets: 0, bestRuns: 0, catches: 0, runouts: 0, stumpings: 0, dotBalls: 0, ducks: 0,
-    extrasConceded: 0, battingAvg: null, strikeRate: null, economy: null, mvp: 0,
+    extrasConceded: 0, highScoreNotOut: false, twentyFives: 0, fifties: 0, bowlingInnings: 0, threeWicketHauls: 0,
+    wides: 0, noBalls: 0, battingAvg: null, strikeRate: null, economy: null, bowlingAvg: null, bowlingStrikeRate: null, mvp: 0,
     captainMatches: 0, captainWins: 0, captainLosses: 0, captainTies: 0,
     captainWinsBattingFirst: 0, captainWinsChasing: 0, captainWinPct: null,
   };
@@ -135,8 +139,19 @@ function totalsFor(player: RosterPlayer, rows: MatchLogRow[]): PlayerTotals {
     if (r.batted) {
       t.innings += 1;
       if (r.notOut) t.notOuts += 1; else t.dismissals += 1;
-      t.highScore = Math.max(t.highScore, r.runs);
+      // Equal scores: a not-out one reads better (25* over 25)
+      if (r.runs > t.highScore || (r.runs === t.highScore && r.notOut)) {
+        t.highScore = r.runs;
+        t.highScoreNotOut = r.notOut;
+      }
+      if (r.runs >= 50) t.fifties += 1;
+      else if (r.runs >= 25) t.twentyFives += 1;
     }
+    if (r.bowled) {
+      t.bowlingInnings += 1;
+      if (r.wickets >= 3) t.threeWicketHauls += 1;
+    }
+    t.wides += r.wides; t.noBalls += r.noBalls;
     t.runs += r.runs; t.ballsFaced += r.ballsFaced; t.fours += r.fours; t.sixes += r.sixes;
     t.wickets += r.wickets; t.maidens += r.maidens; t.legalBallsBowled += r.legalBallsBowled;
     t.runsConceded += r.runsConceded; t.catches += r.catches; t.runouts += r.runouts;
@@ -160,6 +175,8 @@ function totalsFor(player: RosterPlayer, rows: MatchLogRow[]): PlayerTotals {
   t.battingAvg = t.dismissals > 0 ? t.runs / t.dismissals : null;
   t.strikeRate = t.ballsFaced > 0 ? (t.runs / t.ballsFaced) * 100 : null;
   t.economy = t.legalBallsBowled > 0 ? t.runsConceded / (t.legalBallsBowled / 6) : null;
+  t.bowlingAvg = t.wickets > 0 ? t.runsConceded / t.wickets : null;
+  t.bowlingStrikeRate = t.wickets > 0 ? t.legalBallsBowled / t.wickets : null;
   t.mvp = t.runs + 20 * t.wickets + 10 * (t.catches + t.runouts + t.stumpings);
   t.captainWinPct = t.captainMatches > 0 ? (t.captainWins / t.captainMatches) * 100 : null;
   return t;
@@ -270,6 +287,40 @@ export function sortedCaptains(data: Pick<AwardsData, 'totals'>): PlayerTotals[]
       || (b.captainWinPct ?? 0) - (a.captainWinPct ?? 0)
       || a.playerName.localeCompare(b.playerName));
 }
+
+/** Batting table: everyone who batted. Most runs, then average, strike rate, name. */
+export function sortedBatters(data: Pick<AwardsData, 'totals'>): PlayerTotals[] {
+  return data.totals
+    .filter((t) => t.innings > 0)
+    .sort((a, b) => b.runs - a.runs
+      || (b.battingAvg ?? -1) - (a.battingAvg ?? -1)
+      || (b.strikeRate ?? 0) - (a.strikeRate ?? 0)
+      || a.playerName.localeCompare(b.playerName));
+}
+
+/** Bowling table: everyone who bowled. Most wickets, then economy (lower first), name. */
+export function sortedBowlers(data: Pick<AwardsData, 'totals'>): PlayerTotals[] {
+  return data.totals
+    .filter((t) => t.bowlingInnings > 0)
+    .sort((a, b) => b.wickets - a.wickets
+      || (a.economy ?? Infinity) - (b.economy ?? Infinity)
+      || a.playerName.localeCompare(b.playerName));
+}
+
+/** Competition ranks for a sorted table: equal keys share a rank (1, 2, 2, 4). */
+export function tableRanks<T>(list: T[], key: (t: T) => string): number[] {
+  const ranks: number[] = [];
+  list.forEach((t, i) => { ranks.push(i > 0 && key(list[i - 1]) === key(t) ? ranks[i - 1] : i + 1); });
+  return ranks;
+}
+
+export const battingRankKey = (t: PlayerTotals) => `${t.runs}|${t.battingAvg ?? ''}|${t.strikeRate ?? ''}`;
+export const bowlingRankKey = (t: PlayerTotals) => `${t.wickets}|${t.economy ?? ''}`;
+
+/** "25*" for a not-out high score. */
+export const highScoreText = (t: PlayerTotals) => `${t.highScore}${t.highScoreNotOut ? '*' : ''}`;
+
+export const oversText = overs;
 
 export function computeAwards(totals: PlayerTotals[], q: Qualification): AwardResult[] {
   return AWARD_CATEGORIES.map(({ rule, ...category }) => ({

@@ -1,13 +1,15 @@
 /**
  * Builds the awards workbook (.xlsx) in the layout of the club's "Wacky Cricket
  * Awards" tracker: Start Here, Players, Match Log, Leaderboard (live formulas
- * over the Match Log, so organizers can still correct a row), Awards and Week
- * by Week. ExcelJS is loaded on demand so it never weighs on app start.
+ * over the Match Log, so organizers can still correct a row), Batting, Bowling,
+ * Awards, Captains and Week by Week. ExcelJS is loaded on demand so it never weighs on app start.
  */
 import type { Workbook, Worksheet, Cell } from 'exceljs';
 import type { AwardResult, AwardsData } from '@/types/awards.types';
 import type { Season } from '@/types/season.types';
-import { MVP_RULE, sortedCaptains } from '@/utils/awards';
+import {
+  battingRankKey, bowlingRankKey, highScoreText, MVP_RULE, oversText, sortedBatters, sortedBowlers, sortedCaptains, tableRanks,
+} from '@/utils/awards';
 import { formatSeasonRange } from '@/utils/season';
 
 const NAVY = 'FF17365D';
@@ -96,6 +98,7 @@ function startHere(wb: Workbook, { title, scopeLabel, season, data }: AwardsWork
     ['MVP points', MVP_RULE],
     ['Fielding', 'Catches, run outs and stumpings count only when the scorer picked the fielder for the wicket.'],
     ['Award format', '16 statistical categories with top 3 (48 recognitions) + 5 special categories with one winner each = 53 recognitions.'],
+    ['Batting & Bowling', 'Full batting table (most runs first) and bowling table (most wickets first) for everyone who batted or bowled. These are a snapshot from the app; the Leaderboard is the sheet that recalculates.'],
     ['Captains', 'A captain is credited with a win, loss or tie only in matches where a captain was picked at setup (or by the Squad generator).'],
   ];
   lines.forEach(([k, v], i) => {
@@ -270,6 +273,75 @@ function captainsSheet(wb: Workbook, data: AwardsData) {
   ws.views = [{ state: 'frozen', ySplit: 3 }];
 }
 
+/** A rate that needs volume: the number when qualified, otherwise "—" (still listed). */
+const rate = (value: number | null, qualified: boolean, digits: number) =>
+  value === null || !qualified ? '—' : Math.round(value * 10 ** digits) / 10 ** digits;
+
+function battingSheet(wb: Workbook, data: AwardsData) {
+  const ws = wb.addWorksheet('Batting');
+  widths(ws, [7, 24, 9, 9, 9, 9, 9, 10, 10, 10, 7, 7, 7, 7, 8, 12]);
+  titleRow(ws, 'P', 'BATTING | MOST RUNS FIRST, THEN AVERAGE');
+  ws.mergeCells('A2:P2');
+  note(ws.getCell('A2'), `* = not out. Average and strike rate show "—" below ${data.qualification.minBallsFaced} balls faced; average also needs a dismissal.`);
+  headerRow(ws, 3, [
+    'Rank', 'Player', 'Matches', 'Innings', 'Not Outs', 'Runs', 'Balls', 'High Score', 'Average', 'Strike Rate',
+    '4s', '6s', '25s', '50s', 'Ducks', 'Boundary %',
+  ]);
+  const list = sortedBatters(data);
+  const ranks = tableRanks(list, battingRankKey);
+  list.forEach((t, i) => {
+    const qualified = t.ballsFaced >= data.qualification.minBallsFaced;
+    const boundaryRuns = t.fours * 4 + t.sixes * 6;
+    ws.addRow([
+      ranks[i], t.playerName, t.matches, t.innings, t.notOuts, t.runs, t.ballsFaced, highScoreText(t),
+      rate(t.battingAvg, qualified, 2), rate(t.strikeRate, qualified, 2),
+      t.fours, t.sixes, t.twentyFives, t.fifties, t.ducks,
+      t.runs > 0 ? boundaryRuns / t.runs : 0,
+    ]);
+    const r = i + 4;
+    ws.getCell(`P${r}`).numFmt = '0%';
+    ['I', 'J'].forEach((c) => { ws.getCell(`${c}${r}`).numFmt = '0.00'; });
+    ['H', 'I', 'J'].forEach((c) => { ws.getCell(`${c}${r}`).alignment = { horizontal: 'right' }; });
+    ws.getCell(`F${r}`).font = { bold: true };
+  });
+  if (list.length === 0) note(ws.getCell('A4'), 'Nobody has batted in this period yet.');
+  bodyStyle(ws, 4, 3 + list.length, 16);
+  ws.views = [{ state: 'frozen', ySplit: 3, xSplit: 2 }];
+  if (list.length) ws.autoFilter = `A3:P${3 + list.length}`;
+}
+
+function bowlingSheet(wb: Workbook, data: AwardsData) {
+  const ws = wb.addWorksheet('Bowling');
+  widths(ws, [7, 24, 9, 9, 9, 9, 9, 9, 10, 10, 10, 11, 9, 10, 8, 9]);
+  titleRow(ws, 'P', 'BOWLING | MOST WICKETS FIRST, THEN ECONOMY');
+  ws.mergeCells('A2:P2');
+  note(ws.getCell('A2'), `Overs are cricket notation (3.2 = 3 overs 2 balls). Economy shows "—" below ${data.qualification.minBallsBowled / 6} overs. Strike rate = balls per wicket. Run outs are not bowler wickets.`);
+  headerRow(ws, 3, [
+    'Rank', 'Player', 'Matches', 'Innings', 'Overs', 'Maidens', 'Runs', 'Wickets', 'Best', 'Average', 'Economy',
+    'Strike Rate', 'Dot %', '3+ Wkts', 'Wides', 'No-balls',
+  ]);
+  const list = sortedBowlers(data);
+  const ranks = tableRanks(list, bowlingRankKey);
+  list.forEach((t, i) => {
+    const qualified = t.legalBallsBowled >= data.qualification.minBallsBowled;
+    ws.addRow([
+      ranks[i], t.playerName, t.matches, t.bowlingInnings, oversText(t.legalBallsBowled), t.maidens, t.runsConceded,
+      t.wickets, t.bestWickets > 0 ? `${t.bestWickets}/${t.bestRuns}` : '—',
+      rate(t.bowlingAvg, true, 2), rate(t.economy, qualified, 2), rate(t.bowlingStrikeRate, true, 1),
+      t.legalBallsBowled > 0 ? t.dotBalls / t.legalBallsBowled : 0, t.threeWicketHauls, t.wides, t.noBalls,
+    ]);
+    const r = i + 4;
+    ws.getCell(`M${r}`).numFmt = '0%';
+    ['J', 'K'].forEach((c) => { ws.getCell(`${c}${r}`).numFmt = '0.00'; });
+    ['E', 'I', 'J', 'K', 'L'].forEach((c) => { ws.getCell(`${c}${r}`).alignment = { horizontal: 'right' }; });
+    ws.getCell(`H${r}`).font = { bold: true };
+  });
+  if (list.length === 0) note(ws.getCell('A4'), 'Nobody has bowled in this period yet.');
+  bodyStyle(ws, 4, 3 + list.length, 16);
+  ws.views = [{ state: 'frozen', ySplit: 3, xSplit: 2 }];
+  if (list.length) ws.autoFilter = `A3:P${3 + list.length}`;
+}
+
 function weekByWeek(wb: Workbook, weeks: WeekAwards[]) {
   if (weeks.length === 0) return;
   const ws = wb.addWorksheet('Week by Week');
@@ -300,6 +372,8 @@ export async function buildAwardsWorkbook(input: AwardsWorkbookInput): Promise<B
   const playerCount = playersSheet(wb, input.data);
   const logLast = matchLog(wb, input.data, playerCount);
   leaderboard(wb, input.data, logLast);
+  battingSheet(wb, input.data);
+  bowlingSheet(wb, input.data);
   awardsSheet(wb, input);
   captainsSheet(wb, input.data);
   weekByWeek(wb, input.weekByWeek ?? []);
