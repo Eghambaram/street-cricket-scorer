@@ -24,6 +24,9 @@ export interface MatchLogRow {
   dotBalls: number;           // legal balls bowled with no runs off the bat
   duck: boolean;              // out for 0
   extrasConceded: number;     // wides + no-balls bowled
+  bowled: boolean;            // sent down at least one delivery
+  wides: number;              // wide deliveries bowled (not runs)
+  noBalls: number;            // no-ball deliveries bowled (not runs)
   /** Set only when this player captained their team in the match. */
   captainResult: 'won' | 'lost' | 'tied' | null;
   captainBattedFirst: boolean | null;
@@ -54,9 +57,18 @@ export interface PlayerTotals {
   dotBalls: number;
   ducks: number;
   extrasConceded: number;
+  highScoreNotOut: boolean;   // the high score was a not-out innings
+  twentyFives: number;        // innings of 25–49
+  fifties: number;            // innings of 50+
+  bowlingInnings: number;
+  threeWicketHauls: number;   // matches with 3+ wickets
+  wides: number;
+  noBalls: number;
   battingAvg: number | null;  // null until dismissed at least once
   strikeRate: number | null;
   economy: number | null;
+  bowlingAvg: number | null;        // runs conceded ÷ wickets; null without a wicket
+  bowlingStrikeRate: number | null; // legal balls ÷ wickets; null without a wicket
   mvp: number;                // runs + 20×wkts + 10×(catches + run outs + stumpings)
   // Captaincy
   captainMatches: number;

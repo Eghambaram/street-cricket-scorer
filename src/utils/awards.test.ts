@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { computeAwardsData, podium, weekOf, AWARD_CATEGORIES, SEASON_QUALIFICATION } from '@/utils/awards';
+import {
+  computeAwardsData, podium, weekOf, sortedBatters, sortedBowlers, tableRanks, battingRankKey, AWARD_CATEGORIES, SEASON_QUALIFICATION,
+} from '@/utils/awards';
 import type { Delivery, Wicket } from '@/types/delivery.types';
 import type { Innings, Match } from '@/types/match.types';
 import type { PlayerTotals } from '@/types/awards.types';
@@ -62,6 +64,8 @@ describe('computeAwardsData', () => {
     expect(bat).toMatchObject({ matches: 2, innings: 2, runs: 10, ballsFaced: 9, sixes: 1, fours: 1, dismissals: 2, ducks: 1, highScore: 10 });
     const bowl = data.totals.find((t) => t.playerId === 'bowl')!;
     expect(bowl).toMatchObject({ wickets: 1, maidens: 1, legalBallsBowled: 9, runsConceded: 11, extrasConceded: 1, dotBalls: 7, bestWickets: 1, bestRuns: 11 });
+    expect(bowl).toMatchObject({ bowlingInnings: 2, wides: 1, noBalls: 0, bowlingAvg: 11, bowlingStrikeRate: 9 });
+    expect(bat).toMatchObject({ highScoreNotOut: false, twentyFives: 0, fifties: 0 });
     const field = data.totals.find((t) => t.playerId === 'field')!;
     expect(field).toMatchObject({ catches: 1, runouts: 1, mvp: 20 });
   });
@@ -98,11 +102,36 @@ describe('computeAwardsData', () => {
   });
 });
 
+describe('batting and bowling tables', () => {
+  const m1 = match('m1', 0);
+  const dels = [
+    ball('m1-i1', 0, 'bat', 'bowl', 4),
+    ball('m1-i1', 0, 'field', 'bowl', 1, { noBall: 1 }),
+  ];
+  const data = computeAwardsData({ matches: [m1], innings: [innings('m1')], deliveries: dels, roster, season });
+
+  it('lists only players who batted / bowled, ranked by runs / wickets', () => {
+    expect(sortedBatters(data).map((t) => t.playerId)).toEqual(['bat', 'field']);
+    expect(sortedBowlers(data).map((t) => t.playerId)).toEqual(['bowl']);
+    const bowl = sortedBowlers(data)[0];
+    expect(bowl).toMatchObject({ noBalls: 1, wides: 0, bowlingAvg: null });
+    const bat = sortedBatters(data)[0];
+    expect(bat).toMatchObject({ highScore: 4, highScoreNotOut: true });
+  });
+
+  it('shares a rank when the ranking stats are equal', () => {
+    const list = sortedBatters(data);
+    const twin = [list[0], { ...list[0], playerId: 'x', playerName: 'X' }, list[1]];
+    expect(tableRanks(twin, battingRankKey)).toEqual([1, 1, 3]);
+  });
+});
+
 describe('podium', () => {
   const t = (id: string, runs: number): PlayerTotals => ({
     playerId: id, playerName: id, matches: 1, innings: 1, runs, ballsFaced: 10, fours: 0, sixes: 0, highScore: runs,
     notOuts: 0, dismissals: 1, wickets: 0, maidens: 0, legalBallsBowled: 0, runsConceded: 0, bestWickets: 0, bestRuns: 0,
     catches: 0, runouts: 0, stumpings: 0, dotBalls: 0, ducks: 0, extrasConceded: 0, battingAvg: runs, strikeRate: runs * 10, economy: null, mvp: runs,
+    highScoreNotOut: false, twentyFives: 0, fifties: 0, bowlingInnings: 0, threeWicketHauls: 0, wides: 0, noBalls: 0, bowlingAvg: null, bowlingStrikeRate: null, 
     captainMatches: 0, captainWins: 0, captainLosses: 0, captainTies: 0, captainWinsBattingFirst: 0, captainWinsChasing: 0, captainWinPct: null,
   });
   const runMachine = AWARD_CATEGORIES[0].rule!;
